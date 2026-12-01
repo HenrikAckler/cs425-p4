@@ -1,8 +1,8 @@
 # Submission Report
 
-- Submission generated at 08/27/2026 at 01:52:04
+- Submission generated at 12/01/2026 at 21:50:14
 
-- Machine info: Linux runnervm76f27 6.17.0-1022-azure #22-Ubuntu SMP Mon Jul 27 17:24:03 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+- Machine info: Linux runnervm3lb7s 7.0.0-1020-azure #21-Ubuntu SMP PREEMPT Tue Oct 27 22:34:38 UTC 2026 x86_64 GNU/Linux
 
 ## Note to Students
 
@@ -17,29 +17,83 @@ Post any questions on the class discussion board for help.
 
 ## README
 
-# Project X
+# Project 4: Packet Capture Parser
 
-- Name: John Doe
-- Email: johndoe@u.boisestate.edu
-- Class: CS123-001
+- Name: Henrik Ackler
+- Email: henrikackler@u.boisestate.edu
+- Class: CS425-001
 
-## Known Bugs or Issues
+## Design
 
-TODO: Are there any known issues?
+The parser is divided into three layers so packet data can be tested without file I/O:
 
-## Experience
+1. **Pcap reader** ([src/pcap.c](src/pcap.c)) reads an in-memory capture one record at a time. It checks the file and record lengths before accessing bytes and handles either pcap byte order.
+2. **Header parsers** ([src/parsers.c](src/parsers.c)) parse Ethernet, ARP, IPv4, TCP, and UDP using a pointer and captured length. They also provide checksum, address, and TCP-flag formatting helpers. These functions do not perform I/O or allocate memory.
+3. **Decoder and reporter** ([src/report.c](src/report.c)) walks each frame through those parsers, formats the output, verifies transport checksums, and aggregates flows in first-seen order. Reversed packets update the same flow.
 
-TODO: Describe your experience with the project (struggles, breakthroughs, etc.).
+`main.c` handles `getopt`, reads the capture into memory, and calls the report layer.
 
-## Analysis
+## Build and tests
 
-TODO: Provide your analysis of the results. If the assignment does not require
-analysis, you can remove this section.
+Build all configurations and run Unity tests with:
 
-Here is an example of how to include a plot in your README:
+```sh
+make clean
+make all
+make check
+```
 
-![Example Image](scripts/example_plot.png)
+The test suite uses byte arrays and `tmpfile()` to cover both pcap byte orders, malformed and truncated inputs, IPv4 options, Ethernet padding, snaplen truncation, checksums, bidirectional flows, report output, and command-line behavior.
 
+Coverage uses the project-local Python environment:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install gcovr
+make report
+```
+
+The report enforces 100% line and branch coverage. Exclusions are limited to file I/O failures that cannot be injected portably, allocation failure, and an unreachable allocation-capacity overflow guard.
+
+AddressSanitizer checks:
+
+```sh
+make leak
+make leak-test
+```
+
+## Capture output checks
+
+`malformed.pcap` matches the supplied `malformed.txt` exactly. The little-endian and big-endian versions of the main capture produce identical reports. The truncated capture prints frames 1–12, then reports that frame 13's data runs past the end of the file and exits with status 2.
+
+## Wireshark comparison
+
+Parser flow totals from `day-in-the-life.pcap`:
+
+| Flow | Parser packets | Parser bytes | Wireshark packets | Wireshark bytes |
+|---|---:|---:|---:|---:|
+| UDP `0.0.0.0:68` ↔ `255.255.255.255:67` | 2 | 684 | 2 | 684 B |
+| UDP `68.85.2.1:67` ↔ `255.255.255.255:68` | 2 | 684 | 2 | 684 B |
+| UDP `68.85.2.101:51334` ↔ `68.87.71.226:53` | 2 | 164 | 2 | 164 B |
+| TCP `68.85.2.101:49152` ↔ `64.233.169.105:80` | 13 | 4403 | 13 | 4403 B |
+| UDP `68.85.2.101:41337` ↔ `64.233.169.105:33434` | 1 | 82 | 1 | 82 B |
+
+The packet and byte totals match for all five flows. Wireshark rounds the TCP byte total to `4kB` in the Conversations table; its exact value is 4403 bytes, matching the parser. Frame 15 in `snaplen.pcap` is 1514 bytes on wire with 96 bytes captured. Wireshark marks its TCP checksum unverified because the capture is truncated; this agrees with the parser's `len=1460 cksum=partial` result.
+
+### Packet questions
+
+- **Why do the first DHCP messages use `0.0.0.0` and `255.255.255.255`?** Frames 1 and 3 are sent before the laptop has an assigned IP address. The client uses the all-zero source address and broadcasts so a DHCP server on the local network can receive the request.
+- **Why is the ARP request 42 bytes and the reply 60 bytes?** Frame 6 is sent by the laptop and captured before the network card pads it. Frame 7 is received by the laptop after Ethernet minimum-frame padding, so the capture includes 60 bytes.
+- **Which frame has a bad checksum, and what did TCP do?** Frame 15 has a bad TCP checksum. Frame 17 repeats the acknowledgment for the missing data, and frame 18 retransmits the segment beginning at sequence number 2215467234 with a valid checksum.
+- **What is frame 24, and why did the router send it?** It is an IPv4 packet from the gateway with protocol 1 (ICMP). The router sent a time-exceeded response to the traceroute probe in frame 23, whose TTL expired at the router.
+
+## Known issues
+
+None.
+
+## Reflection
+
+I worked pretty closely with AI for this, which was quite useful. Honestly the best part was having it help me navigate wireshark. Some of it I could figure out just intuitively, but it was nice to have a helper that could tell me if I was looking in the right area. I'm going to need to do some more testing at home with Wireshark, I've got a lot of IoT devices I'd like to spy on.
 ---
 
 
@@ -48,42 +102,58 @@ Here is an example of how to include a plot in your README:
 This section was generated by running `make all` in the project root directory.
 
 ```bash
-make[1]: Entering directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
+make[1]: Entering directory '/home/runner/work/cs425-p4/cs425-p4'
+mkdir -p build/debug
+cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address -c src/pcap.c -o build/debug/pcap.c.o
 mkdir -p build/debug
 cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address -c src/main.c -o build/debug/main.c.o
 mkdir -p build/debug
-cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address -c src/lab.c -o build/debug/lab.c.o
-cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address build/debug/main.c.o build/debug/lab.c.o -o build/debug/myapp_d -fsanitize=address
-make[1]: Leaving directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
-make[1]: Entering directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
+cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address -c src/parsers.c -o build/debug/parsers.c.o
+mkdir -p build/debug
+cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address -c src/report.c -o build/debug/report.c.o
+cc -g -O0 -DDEBUG -fno-omit-frame-pointer -fsanitize=address build/debug/pcap.c.o build/debug/main.c.o build/debug/parsers.c.o build/debug/report.c.o -o build/debug/myapp_d -fsanitize=address
+make[1]: Leaving directory '/home/runner/work/cs425-p4/cs425-p4'
+make[1]: Entering directory '/home/runner/work/cs425-p4/cs425-p4'
+mkdir -p build/release
+cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion -c src/pcap.c -o build/release/pcap.c.o
 mkdir -p build/release
 cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion -c src/main.c -o build/release/main.c.o
 mkdir -p build/release
-cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion -c src/lab.c -o build/release/lab.c.o
-cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion build/release/main.c.o build/release/lab.c.o -o build/release/myapp 
-make[1]: Leaving directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
-make[1]: Entering directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
+cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion -c src/parsers.c -o build/release/parsers.c.o
+mkdir -p build/release
+cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion -c src/report.c -o build/release/report.c.o
+cc -Wall -Wextra -O2 -fPIE -MMD -MP -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wimplicit-fallthrough -fstack-protector-strong -Werror=format-security -Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion build/release/pcap.c.o build/release/main.c.o build/release/parsers.c.o build/release/report.c.o -o build/release/myapp 
+make[1]: Leaving directory '/home/runner/work/cs425-p4/cs425-p4'
+make[1]: Entering directory '/home/runner/work/cs425-p4/cs425-p4'
+mkdir -p build/tests
+cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c src/pcap.c -o build/tests/pcap.c.o
 mkdir -p build/tests
 cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c src/main.c -o build/tests/main.c.o
 mkdir -p build/tests
-cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c src/lab.c -o build/tests/lab.c.o
-mkdir -p build/tests/harness/
-cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c tests/harness/unity.c -o build/tests/harness/unity.c.o
+cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c src/parsers.c -o build/tests/parsers.c.o
+mkdir -p build/tests
+cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c src/report.c -o build/tests/report.c.o
 mkdir -p build/tests/
 cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c tests/lab-test.c -o build/tests/lab-test.c.o
-cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage build/tests/main.c.o build/tests/lab.c.o build/tests/harness/unity.c.o build/tests/lab-test.c.o -o build/tests/myapp_t -fprofile-arcs -ftest-coverage
-make[1]: Leaving directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
-make[1]: Entering directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
+mkdir -p build/tests/harness/
+cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage -c tests/harness/unity.c -o build/tests/harness/unity.c.o
+cc -g -O0 -DTEST -fprofile-arcs -ftest-coverage build/tests/pcap.c.o build/tests/main.c.o build/tests/parsers.c.o build/tests/report.c.o build/tests/lab-test.c.o build/tests/harness/unity.c.o -o build/tests/myapp_t -fprofile-arcs -ftest-coverage
+make[1]: Leaving directory '/home/runner/work/cs425-p4/cs425-p4'
+make[1]: Entering directory '/home/runner/work/cs425-p4/cs425-p4'
+mkdir -p build/debug-test
+cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c src/pcap.c -o build/debug-test/pcap.c.o
 mkdir -p build/debug-test
 cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c src/main.c -o build/debug-test/main.c.o
 mkdir -p build/debug-test
-cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c src/lab.c -o build/debug-test/lab.c.o
-mkdir -p build/debug-test/harness/
-cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c tests/harness/unity.c -o build/debug-test/harness/unity.c.o
+cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c src/parsers.c -o build/debug-test/parsers.c.o
+mkdir -p build/debug-test
+cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c src/report.c -o build/debug-test/report.c.o
 mkdir -p build/debug-test/
 cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c tests/lab-test.c -o build/debug-test/lab-test.c.o
-cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address build/debug-test/main.c.o build/debug-test/lab.c.o build/debug-test/harness/unity.c.o build/debug-test/lab-test.c.o -o build/debug-test/myapp_td -fsanitize=address
-make[1]: Leaving directory '/home/runner/work/makefile-project-starter/makefile-project-starter'
+mkdir -p build/debug-test/harness/
+cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address -c tests/harness/unity.c -o build/debug-test/harness/unity.c.o
+cc -g -O0 -DDEBUG -DTEST -fno-omit-frame-pointer -fsanitize=address build/debug-test/pcap.c.o build/debug-test/main.c.o build/debug-test/parsers.c.o build/debug-test/report.c.o build/debug-test/lab-test.c.o build/debug-test/harness/unity.c.o -o build/debug-test/myapp_td -fsanitize=address
+make[1]: Leaving directory '/home/runner/work/cs425-p4/cs425-p4'
 Builds completed. You can run the application with: ./build/release/myapp
 You can run the debug build with: ./build/debug/myapp_d
 You can run the test build with: ./build/tests/myapp_t
@@ -97,43 +167,42 @@ You can run the debug-test build with: ./build/debug-test/myapp_td
 This section was generated by running `make report` in the project root directory.
 
 ```bash
-Setting up tests...
-Tearing down tests...
-tests/lab-test.c:32:test_get_greeting:PASS
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+error: cannot open './build/tests/no-such-capture'
+error: pcap file header is shorter than 24 bytes
+tests/lab-test.c:585:test_pcap_reader_orders_and_errors:PASS
+tests/lab-test.c:586:test_header_parsers_and_formatters:PASS
+tests/lab-test.c:587:test_flow_table:PASS
+tests/lab-test.c:588:test_report_capture_and_failures:PASS
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+tests/lab-test.c:589:test_cli_worker:PASS
 
 -----------------------
-1 Tests 0 Failures 0 Ignored 
-OK
-./build/tests/myapp_t
-Setting up tests...
-Tearing down tests...
-tests/lab-test.c:32:test_get_greeting:PASS
-
------------------------
-1 Tests 0 Failures 0 Ignored 
+5 Tests 0 Failures 0 Ignored 
 OK
 mkdir -p ./build/report/html
 mkdir -p ./build/report/txt
-gcovr -r . --html --html-details --exclude-directories build/tests/harness --exclude '.*main\.c$' --exclude '.*test\.c$' -o ./build/report/html/coverage_report.html
-(INFO) Reading coverage data...
-
-(INFO) Writing coverage report...
-
-gcovr -r . --txt                 --exclude-directories build/tests/harness --exclude '.*main\.c$' --exclude '.*test\.c$'
-(INFO) Reading coverage data...
-
-(INFO) Writing coverage report...
-
-------------------------------------------------------------------------------
-                           GCC Code Coverage Report
-Directory: .
-------------------------------------------------------------------------------
-File                                       Lines     Exec  Cover   Missing
-------------------------------------------------------------------------------
-src/lab.c                                      8        8   100%
-------------------------------------------------------------------------------
-TOTAL                                          8        8   100%
-------------------------------------------------------------------------------
+./.venv/bin/gcovr -r . --html --html-details --exclude 'tests/.*' -o ./build/report/html/coverage_report.html
+/bin/bash: line 1: ./.venv/bin/gcovr: No such file or directory
+make: *** [Makefile:138: report] Error 127
 ```
 
 ---
@@ -143,59 +212,42 @@ TOTAL                                          8        8   100%
 This section was generated by running `make leak-test` in the project root directory.
 
 ```bash
-Setting up tests...
-Tearing down tests...
-tests/lab-test.c:32:test_get_greeting:PASS
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+error: cannot open './build/tests/no-such-capture'
+error: pcap file header is shorter than 24 bytes
+tests/lab-test.c:585:test_pcap_reader_orders_and_errors:PASS
+tests/lab-test.c:586:test_header_parsers_and_formatters:PASS
+tests/lab-test.c:587:test_flow_table:PASS
+tests/lab-test.c:588:test_report_capture_and_failures:PASS
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+Usage: myapp [-s] <capture>
+
+  -s         print only the flow summary
+  <capture>  a pcap file of Ethernet frames
+tests/lab-test.c:589:test_cli_worker:PASS
 
 -----------------------
-1 Tests 0 Failures 0 Ignored 
+5 Tests 0 Failures 0 Ignored 
 OK
 ```
 
 ---
 
 ## Src Files
-### lab.c
-
-```c
-
-#include "lab.h"
-#include <stdio.h>
-#include <stdlib.h>
-
-char *get_greeting(const char *restrict name)
-{
-  if (name == NULL)
-  {
-    return NULL;
-  }
-
-  // Allocate memory for the greeting message
-  int length = snprintf(NULL, 0, "Hello, %s!", name);
-  if (length < 0) // GCOVR_EXCL_START
-  {
-    return NULL; // snprintf failed
-  } // GCOVR_EXCL_STOP
-
-  //Casting is safe here because we know length is non-negative
-  size_t alloc_size = (size_t) length + 1; // +1 for the null terminator
-  char *greeting = malloc( alloc_size);
-
-
-  if (greeting == NULL) // GCOVR_EXCL_START
-  {
-    return NULL; // Memory allocation failed
-  }  // GCOVR_EXCL_STOP
-
-
-  // Create the greeting message
-  snprintf(greeting, alloc_size, "Hello, %s!", name);
-
-  return greeting;
-}
-
-```
-
 ### lab.h
 
 ```c
@@ -203,17 +255,150 @@ char *get_greeting(const char *restrict name)
 #ifndef LAB_H
 #define LAB_H
 
-/** * @brief Returns a greeting message.
- *
- * This function returns a string that contains a greeting message.
- * The string is allocated with malloc and should be freed by the caller.
- * @param name The name to include in the greeting.
- * @return A greeting string.
- */
-char* get_greeting(const char* restrict name);
+/* Public interfaces for the in-memory pcap reader, byte parsers, and report.
+ * All byte parsers accept a captured length and validate it before reading. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
 
+typedef enum {
+    PCAP_READ_RECORD,
+    PCAP_READ_END,
+    PCAP_READ_ERROR
+} PcapReadResult;
 
-#endif // LAB_H
+typedef enum {
+    PCAP_ERROR_NONE,
+    PCAP_ERROR_SHORT_HEADER,
+    PCAP_ERROR_PCAPNG,
+    PCAP_ERROR_MAGIC,
+    PCAP_ERROR_VERSION,
+    PCAP_ERROR_LINK_TYPE,
+    PCAP_ERROR_SHORT_RECORD_HEADER,
+    PCAP_ERROR_SHORT_RECORD_DATA,
+    PCAP_ERROR_CAPTURED_GT_ORIGINAL
+} PcapError;
+
+typedef struct {
+    const uint8_t *bytes;
+    size_t length;
+    size_t offset;
+    bool little_endian;
+    PcapError error;
+    size_t error_frame;
+    size_t records_read;
+} PcapReader;
+
+typedef struct {
+    uint32_t seconds;
+    uint32_t microseconds;
+    uint32_t captured_length;
+    uint32_t original_length;
+    const uint8_t *frame;
+    size_t number;
+} PcapRecord;
+
+bool pcap_reader_init(PcapReader *reader, const uint8_t *bytes, size_t length);
+PcapReadResult pcap_reader_next(PcapReader *reader, PcapRecord *record);
+const char *pcap_error_message(PcapError error);
+
+/* Link, network, and transport headers copied into aligned host-side values. */
+typedef struct {
+    uint8_t destination[6];
+    uint8_t source[6];
+    uint16_t type;
+} EthernetHeader;
+
+typedef struct {
+    uint16_t operation;
+    uint8_t sender_mac[6];
+    uint8_t sender_ip[4];
+    uint8_t target_mac[6];
+    uint8_t target_ip[4];
+} ArpHeader;
+
+typedef struct {
+    uint8_t header_length;
+    uint16_t total_length;
+    uint16_t identification;
+    uint16_t fragment_field;
+    uint8_t ttl;
+    uint8_t protocol;
+    uint16_t checksum;
+    uint8_t source[4];
+    uint8_t destination[4];
+} IPv4Header;
+
+typedef struct {
+    uint16_t source_port;
+    uint16_t destination_port;
+    uint32_t sequence;
+    uint32_t acknowledgement;
+    uint8_t header_length;
+    uint8_t flags;
+    uint16_t window;
+    uint16_t checksum;
+} TCPHeader;
+
+typedef struct {
+    uint16_t source_port;
+    uint16_t destination_port;
+    uint16_t length;
+    uint16_t checksum;
+} UDPHeader;
+
+bool parse_ethernet(const uint8_t *bytes, size_t length, EthernetHeader *header);
+bool parse_arp(const uint8_t *bytes, size_t length, ArpHeader *header);
+bool parse_ipv4(const uint8_t *bytes, size_t length, bool snaplen_truncated,
+                IPv4Header *header);
+bool parse_tcp(const uint8_t *bytes, size_t captured_length,
+               size_t ip_payload_length, TCPHeader *header);
+bool parse_udp(const uint8_t *bytes, size_t captured_length,
+               size_t ip_payload_length, UDPHeader *header);
+/* Returns zero for a valid checksum when called over a header/segment. */
+uint16_t internet_checksum(const uint8_t *bytes, size_t length);
+void format_mac(const uint8_t address[6], char output[18]);
+void format_ipv4(const uint8_t address[4], char output[16]);
+void format_tcp_flags(uint8_t flags, char output[9]);
+
+typedef enum {
+    FLOW_TCP,
+    FLOW_UDP
+} FlowProtocol;
+
+typedef struct {
+    FlowProtocol protocol;
+    uint8_t address_a[4];
+    uint8_t address_b[4];
+    uint16_t port_a;
+    uint16_t port_b;
+    uint64_t packets;
+    uint64_t bytes;
+} Flow;
+
+typedef struct {
+    Flow *items;
+    size_t count;
+    size_t capacity;
+} FlowTable;
+
+/* Flow side A is the first source endpoint observed; reverse packets coalesce. */
+bool flow_table_add(FlowTable *table, FlowProtocol protocol,
+                    const uint8_t source[4], uint16_t source_port,
+                    const uint8_t destination[4], uint16_t destination_port,
+                    uint32_t original_frame_length);
+void flow_table_print(const FlowTable *table, FILE *output);
+void flow_table_free(FlowTable *table);
+
+/* Decode a complete in-memory capture and write its report to the streams. */
+bool report_capture(const uint8_t *bytes, size_t length, bool summary_only,
+                    FILE *output, FILE *errors);
+
+/* CLI worker is separate from main so its branches can be exercised by Unity. */
+int run_program(int argc, char **argv);
+
+#endif
 
 ```
 
@@ -222,26 +407,797 @@ char* get_greeting(const char* restrict name);
 ```c
 
 #include "lab.h"
-#include <stdio.h>
+
+#include <getopt.h>
 #include <stdlib.h>
 
-#ifdef TEST
-#define main main_exclude
-#endif
-
-
-
-int main(void)
+static void print_usage(FILE *stream)
 {
-    char *greeting = get_greeting("World");
-    if (greeting) {
-        printf("%s\n", greeting);
-        free(greeting); // Free the allocated memory for the greeting
-    } else {
-        printf("Failed to create greeting.\n");
-    }
-    return 0;
+    (void)fprintf(stream, "Usage: myapp [-s] <capture>\n\n"
+                  "  -s         print only the flow summary\n"
+                  "  <capture>  a pcap file of Ethernet frames\n");
 }
+
+static bool read_file(const char *path, uint8_t **bytes, size_t *length)
+{
+    FILE *file;
+    long end;
+    size_t wanted;
+    uint8_t *buffer;
+    size_t got;
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        (void)fprintf(stderr, "error: cannot open '%s'\n", path);
+        return false;
+    }
+    if (fseek(file, 0L, SEEK_END) != 0 || (end = ftell(file)) < 0L || // GCOVR_EXCL_BR_LINE
+        fseek(file, 0L, SEEK_SET) != 0) {
+        /* GCOVR_EXCL_START: failures of the file-positioning system calls are
+         * difficult to trigger deterministically with a regular capture file. */
+        (void)fprintf(stderr, "error: cannot read '%s'\n", path);
+        (void)fclose(file);
+        return false;
+        /* GCOVR_EXCL_STOP */
+    }
+    wanted = (size_t)end;
+    buffer = malloc(wanted == 0U ? 1U : wanted);
+    if (buffer == NULL) { // GCOVR_EXCL_BR_LINE
+        /* GCOVR_EXCL_START: allocation failure is explicitly out of scope. */
+        (void)fprintf(stderr, "error: unable to allocate capture buffer\n");
+        (void)fclose(file);
+        return false;
+        /* GCOVR_EXCL_STOP */
+    }
+    got = fread(buffer, 1U, wanted, file);
+    if (got != wanted || ferror(file) != 0) { // GCOVR_EXCL_BR_LINE
+        /* GCOVR_EXCL_START: short reads and stream errors are system-call
+         * failures that cannot be injected portably through this interface. */
+        (void)fprintf(stderr, "error: cannot read '%s'\n", path);
+        free(buffer);
+        (void)fclose(file);
+        return false;
+        /* GCOVR_EXCL_STOP */
+    }
+    (void)fclose(file);
+    *bytes = buffer;
+    *length = wanted;
+    return true;
+}
+
+int run_program(int argc, char **argv)
+{
+    bool summary_only = false;
+    int option;
+    uint8_t *bytes = NULL;
+    size_t length = 0U;
+    bool valid;
+    if (argc == 1) {
+        print_usage(stdout);
+        return 0;
+    }
+    opterr = 0;
+    optind = 1;
+    while ((option = getopt(argc, argv, "s")) != -1) {
+        if (option == 's') {
+            summary_only = true;
+        } else {
+            print_usage(stderr);
+            return 1;
+        }
+    }
+    if (optind + 1 != argc) {
+        print_usage(stderr);
+        return 1;
+    }
+    if (!read_file(argv[optind], &bytes, &length)) {
+        return 2;
+    }
+    valid = report_capture(bytes, length, summary_only, stdout, stderr);
+    free(bytes);
+    return valid ? 0 : 2;
+}
+
+#ifdef TEST
+int main_exclude(int argc, char **argv)
+#else
+int main(int argc, char **argv)
+#endif
+{
+    return run_program(argc, argv);
+}
+
+```
+
+### parsers.c
+
+```c
+
+#include "lab.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static uint16_t be16(const uint8_t *bytes)
+{
+    return (uint16_t)(((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1]);
+}
+
+static uint32_t be32(const uint8_t *bytes)
+{
+    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+           ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
+}
+
+/* Each parser validates the full fixed/variable header before copying fields. */
+bool parse_ethernet(const uint8_t *bytes, size_t length, EthernetHeader *header)
+{
+    if (bytes == NULL || header == NULL || length < 14U) {
+        return false;
+    }
+    memcpy(header->destination, bytes, 6U);
+    memcpy(header->source, bytes + 6U, 6U);
+    header->type = be16(bytes + 12U);
+    return true;
+}
+
+bool parse_arp(const uint8_t *bytes, size_t length, ArpHeader *header)
+{
+    if (bytes == NULL || header == NULL || length < 28U) {
+        return false;
+    }
+    if (be16(bytes) != 1U || be16(bytes + 2U) != UINT16_C(0x0800) ||
+        bytes[4] != 6U || bytes[5] != 4U) {
+        return false;
+    }
+    header->operation = be16(bytes + 6U);
+    memcpy(header->sender_mac, bytes + 8U, 6U);
+    memcpy(header->sender_ip, bytes + 14U, 4U);
+    memcpy(header->target_mac, bytes + 18U, 6U);
+    memcpy(header->target_ip, bytes + 24U, 4U);
+    return true;
+}
+
+bool parse_ipv4(const uint8_t *bytes, size_t length, bool snaplen_truncated,
+                IPv4Header *header)
+{
+    uint8_t version;
+    uint8_t ihl;
+    uint16_t total_length;
+    size_t header_length;
+    if (bytes == NULL || header == NULL || length < 20U) {
+        return false;
+    }
+    version = (uint8_t)(bytes[0] >> 4);
+    ihl = (uint8_t)(bytes[0] & 0x0fU);
+    if (version != 4U || ihl < 5U) {
+        return false;
+    }
+    header_length = (size_t)ihl * 4U;
+    if (header_length > length) {
+        return false;
+    }
+    total_length = be16(bytes + 2U);
+    /* A short capture is legal only when pcap says snaplen cut the frame. */
+    if ((size_t)total_length < header_length ||
+        ((size_t)total_length > length && !snaplen_truncated)) {
+        return false;
+    }
+    header->header_length = (uint8_t)header_length;
+    header->total_length = total_length;
+    header->identification = be16(bytes + 4U);
+    header->fragment_field = be16(bytes + 6U);
+    header->ttl = bytes[8];
+    header->protocol = bytes[9];
+    header->checksum = be16(bytes + 10U);
+    memcpy(header->source, bytes + 12U, 4U);
+    memcpy(header->destination, bytes + 16U, 4U);
+    return true;
+}
+
+bool parse_tcp(const uint8_t *bytes, size_t captured_length,
+               size_t ip_payload_length, TCPHeader *header)
+{
+    size_t header_length;
+    if (bytes == NULL || header == NULL || captured_length < 20U) {
+        return false;
+    }
+    header_length = (size_t)(bytes[12] >> 4) * 4U;
+    if (header_length < 20U || header_length > captured_length ||
+        header_length > ip_payload_length) {
+        return false;
+    }
+    header->source_port = be16(bytes);
+    header->destination_port = be16(bytes + 2U);
+    header->sequence = be32(bytes + 4U);
+    header->acknowledgement = be32(bytes + 8U);
+    header->header_length = (uint8_t)header_length;
+    header->flags = bytes[13];
+    header->window = be16(bytes + 14U);
+    header->checksum = be16(bytes + 16U);
+    return true;
+}
+
+bool parse_udp(const uint8_t *bytes, size_t captured_length,
+               size_t ip_payload_length, UDPHeader *header)
+{
+    uint16_t udp_length;
+    if (bytes == NULL || header == NULL || captured_length < 8U) {
+        return false;
+    }
+    udp_length = be16(bytes + 4U);
+    if (udp_length < 8U || (size_t)udp_length > ip_payload_length) {
+        return false;
+    }
+    header->source_port = be16(bytes);
+    header->destination_port = be16(bytes + 2U);
+    header->length = udp_length;
+    header->checksum = be16(bytes + 6U);
+    return true;
+}
+
+uint16_t internet_checksum(const uint8_t *bytes, size_t length)
+{
+    uint32_t sum = 0U;
+    size_t offset = 0U;
+    if (bytes == NULL) {
+        return 0U;
+    }
+    /* Network-order pairs; an odd trailing byte occupies the high half-word. */
+    while (offset + 1U < length) {
+        sum += ((uint32_t)bytes[offset] << 8) | (uint32_t)bytes[offset + 1U];
+        offset += 2U;
+    }
+    if (offset < length) {
+        sum += (uint32_t)bytes[offset] << 8;
+    }
+    /* Fold carries until none remain; a long input can produce multiple carries. */
+    while ((sum >> 16) != 0U) {
+        sum = (sum & UINT32_C(0xffff)) + (sum >> 16);
+    }
+    return (uint16_t)~sum;
+}
+
+void format_mac(const uint8_t address[6], char output[18])
+{
+    if (output == NULL) {
+        return;
+    }
+    if (address == NULL) {
+        output[0] = '\0';
+        return;
+    }
+    (void)snprintf(output, 18U, "%02x:%02x:%02x:%02x:%02x:%02x",
+                   (unsigned)address[0], (unsigned)address[1],
+                   (unsigned)address[2], (unsigned)address[3],
+                   (unsigned)address[4], (unsigned)address[5]);
+}
+
+void format_ipv4(const uint8_t address[4], char output[16])
+{
+    if (output == NULL) {
+        return;
+    }
+    if (address == NULL) {
+        output[0] = '\0';
+        return;
+    }
+    (void)snprintf(output, 16U, "%u.%u.%u.%u", (unsigned)address[0],
+                   (unsigned)address[1], (unsigned)address[2],
+                   (unsigned)address[3]);
+}
+
+void format_tcp_flags(uint8_t flags, char output[9])
+{
+    static const struct {
+        uint8_t mask;
+        char letter;
+    } flag_order[] = {{0x01U, 'F'}, {0x02U, 'S'}, {0x04U, 'R'},
+                      {0x08U, 'P'}, {0x20U, 'U'}, {0x40U, 'E'},
+                      {0x80U, 'W'}};
+    size_t used = 0U;
+    size_t i;
+    if (output == NULL) {
+        return;
+    }
+    if (flags == 0U) {
+        output[0] = '\0';
+        return;
+    }
+    for (i = 0U; i < sizeof(flag_order) / sizeof(flag_order[0]); i++) {
+        if ((flags & flag_order[i].mask) != 0U) {
+            output[used++] = flag_order[i].letter;
+        }
+    }
+    if ((flags & 0x10U) != 0U) {
+        output[used++] = '.';
+    }
+    output[used] = '\0';
+}
+
+```
+
+### pcap.c
+
+```c
+
+#include "lab.h"
+
+#include <string.h>
+
+static uint16_t read_u16(const uint8_t *bytes, bool little_endian)
+{
+    /* Assemble fields byte-by-byte so neither alignment nor host byte order leaks in. */
+    if (little_endian) {
+        return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8));
+    }
+    return (uint16_t)(((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1]);
+}
+
+static uint32_t read_u32(const uint8_t *bytes, bool little_endian)
+{
+    if (little_endian) {
+        return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+               ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+    }
+    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+           ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
+}
+
+bool pcap_reader_init(PcapReader *reader, const uint8_t *bytes, size_t length)
+{
+    if (reader == NULL) {
+        return false;
+    }
+    memset(reader, 0, sizeof(*reader));
+    reader->bytes = bytes;
+    reader->length = length;
+    if (bytes == NULL) {
+        reader->error = PCAP_ERROR_SHORT_HEADER;
+        return false;
+    }
+    /* pcapng has a distinctive magic value and deserves a useful diagnostic. */
+    if (length >= 4U && bytes[0] == 0x0aU && bytes[1] == 0x0dU &&
+        bytes[2] == 0x0dU && bytes[3] == 0x0aU) {
+        reader->error = PCAP_ERROR_PCAPNG;
+        return false;
+    }
+    if (length < 24U) {
+        reader->error = PCAP_ERROR_SHORT_HEADER;
+        return false;
+    }
+    /* The magic is the only pcap header value whose byte order is not known yet. */
+    if (read_u32(bytes, true) == UINT32_C(0xa1b2c3d4)) {
+        reader->little_endian = true;
+    } else if (read_u32(bytes, false) == UINT32_C(0xa1b2c3d4)) {
+        reader->little_endian = false;
+    } else {
+        reader->error = PCAP_ERROR_MAGIC;
+        return false;
+    }
+    if (read_u16(bytes + 4, reader->little_endian) != 2U) {
+        reader->error = PCAP_ERROR_VERSION;
+        return false;
+    }
+    if (read_u32(bytes + 20, reader->little_endian) != 1U) {
+        reader->error = PCAP_ERROR_LINK_TYPE;
+        return false;
+    }
+    reader->offset = 24U;
+    return true;
+}
+
+PcapReadResult pcap_reader_next(PcapReader *reader, PcapRecord *record)
+{
+    size_t remaining;
+    uint32_t captured;
+    uint32_t original;
+    if (reader == NULL || record == NULL || reader->error != PCAP_ERROR_NONE) {
+        return PCAP_READ_ERROR;
+    }
+    if (reader->offset == reader->length) {
+        return PCAP_READ_END;
+    }
+    if (reader->offset > reader->length) {
+        reader->error = PCAP_ERROR_SHORT_RECORD_HEADER;
+        reader->error_frame = 1U;
+        return PCAP_READ_ERROR;
+    }
+    /* Subtract only after checking offset, then check both record sections. */
+    remaining = reader->length - reader->offset;
+    reader->error_frame = reader->records_read + 1U;
+    if (remaining < 16U) {
+        reader->error = PCAP_ERROR_SHORT_RECORD_HEADER;
+        return PCAP_READ_ERROR;
+    }
+    captured = read_u32(reader->bytes + reader->offset + 8U,
+                        reader->little_endian);
+    original = read_u32(reader->bytes + reader->offset + 12U,
+                        reader->little_endian);
+    if (captured > original) {
+        reader->error = PCAP_ERROR_CAPTURED_GT_ORIGINAL;
+        return PCAP_READ_ERROR;
+    }
+    if ((size_t)captured > remaining - 16U) {
+        reader->error = PCAP_ERROR_SHORT_RECORD_DATA;
+        return PCAP_READ_ERROR;
+    }
+    record->seconds = read_u32(reader->bytes + reader->offset,
+                               reader->little_endian);
+    record->microseconds = read_u32(reader->bytes + reader->offset + 4U,
+                                    reader->little_endian);
+    record->captured_length = captured;
+    record->original_length = original;
+    record->frame = reader->bytes + reader->offset + 16U;
+    record->number = reader->error_frame;
+    reader->offset += 16U + (size_t)captured;
+    reader->records_read++;
+    return PCAP_READ_RECORD;
+}
+
+const char *pcap_error_message(PcapError error)
+{
+    switch (error) {
+    case PCAP_ERROR_SHORT_HEADER: return "pcap file header is shorter than 24 bytes";
+    case PCAP_ERROR_PCAPNG: return "input is pcapng, not pcap";
+    case PCAP_ERROR_MAGIC: return "invalid pcap magic number";
+    case PCAP_ERROR_VERSION: return "unsupported pcap version";
+    case PCAP_ERROR_LINK_TYPE: return "pcap link type is not Ethernet";
+    case PCAP_ERROR_SHORT_RECORD_HEADER: return "record header runs past end of file";
+    case PCAP_ERROR_SHORT_RECORD_DATA: return "record data runs past end of file";
+    case PCAP_ERROR_CAPTURED_GT_ORIGINAL: return "captured length exceeds original length";
+    case PCAP_ERROR_NONE: return "no pcap error";
+    }
+    return "unknown pcap error";
+}
+
+```
+
+### report.c
+
+```c
+
+#include "lab.h"
+
+#include <inttypes.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool same_endpoint(const uint8_t address_a[4], uint16_t port_a,
+                          const uint8_t address_b[4], uint16_t port_b,
+                          const uint8_t address[4], uint16_t port,
+                          const uint8_t other_address[4], uint16_t other_port)
+{
+    return memcmp(address_a, address, 4U) == 0 && port_a == port &&
+           memcmp(address_b, other_address, 4U) == 0 &&
+           port_b == other_port;
+}
+
+bool flow_table_add(FlowTable *table, FlowProtocol protocol,
+                    const uint8_t source[4], uint16_t source_port,
+                    const uint8_t destination[4], uint16_t destination_port,
+                    uint32_t original_frame_length)
+{
+    size_t i;
+    Flow *flow = NULL;
+    if (table == NULL || source == NULL || destination == NULL ||
+        (protocol != FLOW_TCP && protocol != FLOW_UDP)) {
+        return false;
+    }
+    for (i = 0U; i < table->count; i++) {
+        Flow *candidate = &table->items[i];
+        if (candidate->protocol == protocol &&
+            (same_endpoint(candidate->address_a, candidate->port_a,
+                           candidate->address_b, candidate->port_b,
+                           source, source_port, destination,
+                           destination_port) ||
+             same_endpoint(candidate->address_a, candidate->port_a,
+                           candidate->address_b, candidate->port_b,
+                           destination, destination_port, source,
+                           source_port))) {
+            flow = candidate;
+            break;
+        }
+    }
+    if (flow == NULL) {
+        if (table->count == table->capacity) {
+            size_t new_capacity = table->capacity == 0U ? 4U : table->capacity * 2U;
+            Flow *new_items;
+            if (new_capacity < table->capacity || // GCOVR_EXCL_BR_LINE
+                new_capacity > SIZE_MAX / sizeof(*table->items)) { // GCOVR_EXCL_BR_LINE
+                return false; // GCOVR_EXCL_LINE: impossible for a valid allocated table.
+            }
+            new_items = realloc(table->items, new_capacity * sizeof(*table->items));
+            if (new_items == NULL) { // GCOVR_EXCL_BR_LINE
+                return false; // GCOVR_EXCL_LINE: allocation failure.
+            }
+            table->items = new_items;
+            table->capacity = new_capacity;
+        }
+        flow = &table->items[table->count++];
+        memset(flow, 0, sizeof(*flow));
+        flow->protocol = protocol;
+        memcpy(flow->address_a, source, 4U);
+        memcpy(flow->address_b, destination, 4U);
+        flow->port_a = source_port;
+        flow->port_b = destination_port;
+    }
+    flow->packets++;
+    flow->bytes += (uint64_t)original_frame_length;
+    return true;
+}
+
+void flow_table_print(const FlowTable *table, FILE *output)
+{
+    size_t i;
+    if (table == NULL || output == NULL) {
+        return;
+    }
+    for (i = 0U; i < table->count; i++) {
+        char address_a[16];
+        char address_b[16];
+        const Flow *flow = &table->items[i];
+        format_ipv4(flow->address_a, address_a);
+        format_ipv4(flow->address_b, address_b);
+        (void)fprintf(output, "%s %s:%u <> %s:%u packets=%" PRIu64
+                      " bytes=%" PRIu64 "\n",
+                      flow->protocol == FLOW_TCP ? "TCP" : "UDP",
+                      address_a, (unsigned)flow->port_a, address_b,
+                      (unsigned)flow->port_b, flow->packets, flow->bytes);
+    }
+}
+
+void flow_table_free(FlowTable *table)
+{
+    if (table != NULL) {
+        free(table->items);
+        table->items = NULL;
+        table->count = 0U;
+        table->capacity = 0U;
+    }
+}
+
+/* Add an even number of network-order bytes to a checksum accumulator. */
+static uint32_t checksum_add(uint32_t sum, const uint8_t *bytes, size_t length)
+{
+    size_t i;
+    for (i = 0U; i + 1U < length; i += 2U) {
+        sum += ((uint32_t)bytes[i] << 8) | (uint32_t)bytes[i + 1U];
+    }
+    if ((length & 1U) != 0U) {
+        sum += (uint32_t)bytes[length - 1U] << 8;
+    }
+    return sum;
+}
+
+static uint16_t transport_checksum(const IPv4Header *ip, const uint8_t *segment,
+                                  size_t length, uint8_t protocol)
+{
+    uint8_t pseudo_header[12];
+    uint32_t sum = 0U;
+    pseudo_header[0] = ip->source[0];
+    pseudo_header[1] = ip->source[1];
+    pseudo_header[2] = ip->source[2];
+    pseudo_header[3] = ip->source[3];
+    pseudo_header[4] = ip->destination[0];
+    pseudo_header[5] = ip->destination[1];
+    pseudo_header[6] = ip->destination[2];
+    pseudo_header[7] = ip->destination[3];
+    pseudo_header[8] = 0U;
+    pseudo_header[9] = protocol;
+    pseudo_header[10] = (uint8_t)(length >> 8);
+    pseudo_header[11] = (uint8_t)length;
+    /* TCP/UDP checksums include the IPv4 pseudo-header plus the full segment. */
+    sum = checksum_add(sum, pseudo_header, sizeof(pseudo_header));
+    sum = checksum_add(sum, segment, length);
+    while ((sum >> 16) != 0U) {
+        sum = (sum & UINT32_C(0xffff)) + (sum >> 16);
+    }
+    return (uint16_t)~sum;
+}
+
+static void print_ipv4_line(FILE *output, size_t number, double elapsed,
+                            const IPv4Header *ip, const char *suffix)
+{
+    char source[16];
+    char destination[16];
+    format_ipv4(ip->source, source);
+    format_ipv4(ip->destination, destination);
+    (void)fprintf(output, "%zu %.6f IPv4 %s > %s proto=%u%s\n", number,
+                  elapsed, source, destination, (unsigned)ip->protocol, suffix);
+}
+
+static void print_frame(FILE *output, size_t number, double elapsed,
+                        const char *description)
+{
+    (void)fprintf(output, "%zu %.6f %s\n", number, elapsed, description);
+}
+
+static void decode_frame(const PcapRecord *record, double elapsed,
+                         FlowTable *flows, FILE *output, bool print_lines)
+{
+    EthernetHeader ethernet;
+    char description[256];
+    /* Dispatch in stack order; each malformed layer stops only this frame. */
+    if (record->captured_length == 0U ||
+        !parse_ethernet(record->frame, record->captured_length, &ethernet)) {
+        if (print_lines) print_frame(output, record->number, elapsed, "malformed Ethernet");
+        return;
+    }
+    if (ethernet.type == UINT16_C(0x0806)) {
+        ArpHeader arp;
+        if (!parse_arp(record->frame + 14U, (size_t)record->captured_length - 14U,
+                       &arp)) {
+            if (print_lines) print_frame(output, record->number, elapsed, "malformed ARP");
+        } else if (arp.operation == 1U) {
+            char target[16];
+            char sender[16];
+            format_ipv4(arp.target_ip, target);
+            format_ipv4(arp.sender_ip, sender);
+            (void)snprintf(description, sizeof(description),
+                           "ARP request who-has %s tell %s", target, sender);
+            if (print_lines) print_frame(output, record->number, elapsed, description);
+        } else if (arp.operation == 2U) {
+            char sender[16];
+            char mac[18];
+            format_ipv4(arp.sender_ip, sender);
+            format_mac(arp.sender_mac, mac);
+            (void)snprintf(description, sizeof(description), "ARP reply %s is-at %s",
+                           sender, mac);
+            if (print_lines) print_frame(output, record->number, elapsed, description);
+        } else {
+            (void)snprintf(description, sizeof(description), "ARP op=%u",
+                           (unsigned)arp.operation);
+            if (print_lines) print_frame(output, record->number, elapsed, description);
+        }
+        return;
+    }
+    if (ethernet.type != UINT16_C(0x0800)) {
+        (void)snprintf(description, sizeof(description), "Ethernet type=0x%04x",
+                       (unsigned)ethernet.type);
+        if (print_lines) print_frame(output, record->number, elapsed, description);
+        return;
+    }
+    {
+        const uint8_t *ip_bytes = record->frame + 14U;
+        size_t captured_ip_length = (size_t)record->captured_length - 14U;
+        bool snaplen_truncated = record->captured_length < record->original_length;
+        IPv4Header ip;
+        size_t ip_payload_length;
+        size_t captured_payload_length;
+        const uint8_t *transport;
+        if (!parse_ipv4(ip_bytes, captured_ip_length, snaplen_truncated, &ip)) {
+            if (print_lines) print_frame(output, record->number, elapsed, "malformed IPv4");
+            return;
+        }
+        if (internet_checksum(ip_bytes, ip.header_length) != 0U) {
+            print_ipv4_line(output, record->number, elapsed, &ip, " bad-header-cksum");
+            return;
+        }
+        if ((ip.fragment_field & UINT16_C(0x3fff)) != 0U) {
+            print_ipv4_line(output, record->number, elapsed, &ip, " fragment");
+            return;
+        }
+        if (ip.protocol != 6U && ip.protocol != 17U) {
+            print_ipv4_line(output, record->number, elapsed, &ip, "");
+            return;
+        }
+        ip_payload_length = (size_t)ip.total_length - (size_t)ip.header_length;
+        captured_payload_length = captured_ip_length - (size_t)ip.header_length;
+        if (captured_payload_length > ip_payload_length) {
+            captured_payload_length = ip_payload_length; /* Drop Ethernet padding. */
+        }
+        transport = ip_bytes + ip.header_length;
+        if (ip.protocol == 6U) {
+            TCPHeader tcp;
+            char source[16];
+            char destination[16];
+            char flags[9];
+            const char *status;
+            size_t payload_length;
+            if (!parse_tcp(transport, captured_payload_length, ip_payload_length, &tcp)) {
+                if (print_lines) print_frame(output, record->number, elapsed, "malformed TCP");
+                return;
+            }
+            status = captured_payload_length < ip_payload_length ? "partial" :
+                     (transport_checksum(&ip, transport, ip_payload_length, 6U) == 0U
+                          ? "ok" : "bad");
+            payload_length = ip_payload_length - (size_t)tcp.header_length;
+            format_ipv4(ip.source, source);
+            format_ipv4(ip.destination, destination);
+            format_tcp_flags(tcp.flags, flags);
+            (void)snprintf(description, sizeof(description),
+                           "TCP %s:%u > %s:%u [%s] seq=%" PRIu32
+                           " ack=%" PRIu32 " win=%u len=%zu cksum=%s",
+                           source, (unsigned)tcp.source_port, destination,
+                           (unsigned)tcp.destination_port, flags, tcp.sequence,
+                           tcp.acknowledgement, (unsigned)tcp.window,
+                           payload_length, status);
+            if (print_lines) print_frame(output, record->number, elapsed, description);
+            (void)flow_table_add(flows, FLOW_TCP, ip.source, tcp.source_port,
+                                 ip.destination, tcp.destination_port,
+                                 record->original_length);
+        } else {
+            UDPHeader udp;
+            char source[16];
+            char destination[16];
+            const char *status;
+            size_t checksum_length;
+            if (!parse_udp(transport, captured_payload_length, ip_payload_length, &udp)) {
+                if (print_lines) print_frame(output, record->number, elapsed, "malformed UDP");
+                return;
+            }
+            checksum_length = (size_t)udp.length;
+            if (udp.checksum == 0U) {
+                status = "none";
+            } else if (captured_payload_length < checksum_length) {
+                status = "partial";
+            } else {
+                status = transport_checksum(&ip, transport, checksum_length, 17U) == 0U
+                             ? "ok" : "bad";
+            }
+            format_ipv4(ip.source, source);
+            format_ipv4(ip.destination, destination);
+            (void)snprintf(description, sizeof(description),
+                           "UDP %s:%u > %s:%u len=%u cksum=%s", source,
+                           (unsigned)udp.source_port, destination,
+                           (unsigned)udp.destination_port,
+                           (unsigned)(udp.length - 8U), status);
+            if (print_lines) print_frame(output, record->number, elapsed, description);
+            (void)flow_table_add(flows, FLOW_UDP, ip.source, udp.source_port,
+                                 ip.destination, udp.destination_port,
+                                 record->original_length);
+        }
+    }
+}
+
+bool report_capture(const uint8_t *bytes, size_t length, bool summary_only,
+                    FILE *output, FILE *errors)
+{
+    PcapReader reader;
+    PcapRecord record;
+    PcapReadResult result;
+    FlowTable flows = {0};
+    uint32_t first_seconds = 0U;
+    uint32_t first_microseconds = 0U;
+    bool have_first = false;
+    if (output == NULL || errors == NULL) {
+        return false;
+    }
+    /* Emit as we read, so a damaged record preserves all earlier frame output. */
+    if (!pcap_reader_init(&reader, bytes, length)) {
+        (void)fprintf(errors, "error: %s\n", pcap_error_message(reader.error));
+        return false;
+    }
+    for (;;) {
+        double elapsed;
+        result = pcap_reader_next(&reader, &record);
+        if (result == PCAP_READ_END) {
+            break;
+        }
+        if (result == PCAP_READ_ERROR) {
+            (void)fprintf(errors, "error: %s at frame %zu\n",
+                          pcap_error_message(reader.error), reader.error_frame);
+            flow_table_free(&flows);
+            return false;
+        }
+        if (!have_first) {
+            first_seconds = record.seconds;
+            first_microseconds = record.microseconds;
+            have_first = true;
+        }
+        elapsed = (double)((int64_t)record.seconds - (int64_t)first_seconds) +
+                  (double)((int64_t)record.microseconds -
+                           (int64_t)first_microseconds) / 1000000.0;
+        decode_frame(&record, elapsed, &flows, output, !summary_only);
+    }
+    if (!summary_only) {
+        (void)fputc('\n', output);
+    }
+    flow_table_print(&flows, output);
+    flow_table_free(&flows);
+    return true;
+}
+
 ```
 
 ## Tests Files
@@ -249,57 +1205,614 @@ int main(void)
 
 ```c
 
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "harness/unity.h"
 #include "../src/lab.h"
 
+#define TEST_CAPACITY 4096U
 
-void setUp(void) {
-  printf("Setting up tests...\n");
+void setUp(void) {}
+void tearDown(void) {}
+int main_exclude(int argc, char **argv);
+
+static void put_be16(uint8_t *at, uint16_t value)
+{
+    at[0] = (uint8_t)(value >> 8);
+    at[1] = (uint8_t)value;
 }
 
-void tearDown(void) {
-  printf("Tearing down tests...\n");
+static void put_be32(uint8_t *at, uint32_t value)
+{
+    at[0] = (uint8_t)(value >> 24);
+    at[1] = (uint8_t)(value >> 16);
+    at[2] = (uint8_t)(value >> 8);
+    at[3] = (uint8_t)value;
 }
 
-void test_get_greeting(void) {
-  char *greeting = get_greeting("Alice");
-  TEST_ASSERT_NOT_NULL(greeting);
-  TEST_ASSERT_EQUAL_STRING("Hello, Alice!", greeting);
-  free(greeting); // Free the allocated memory for the greeting
-
-  greeting = get_greeting(NULL);
-  TEST_ASSERT_NULL(greeting);
-
-  greeting = get_greeting("");
-  TEST_ASSERT_NOT_NULL(greeting);
-  TEST_ASSERT_EQUAL_STRING("Hello, !", greeting);
-  free(greeting);
+static void put_order16(uint8_t *at, uint16_t value, bool little)
+{
+    at[little ? 0 : 1] = (uint8_t)value;
+    at[little ? 1 : 0] = (uint8_t)(value >> 8);
 }
 
-int main(void) {
-  UNITY_BEGIN();
-  RUN_TEST(test_get_greeting);
-  return UNITY_END();
+static void put_order32(uint8_t *at, uint32_t value, bool little)
+{
+    unsigned i;
+    for (i = 0U; i < 4U; i++) {
+        unsigned shift = little ? i * 8U : (3U - i) * 8U;
+        at[i] = (uint8_t)(value >> shift);
+    }
+}
+
+static size_t make_pcap(uint8_t *file, bool little)
+{
+    memset(file, 0, 24U);
+    put_order32(file, UINT32_C(0xa1b2c3d4), little);
+    put_order16(file + 4U, 2U, little);
+    put_order16(file + 6U, 4U, little);
+    put_order32(file + 16U, 65535U, little);
+    put_order32(file + 20U, 1U, little);
+    return 24U;
+}
+
+static size_t append_record(uint8_t *file, size_t offset, bool little,
+                            const uint8_t *frame, size_t captured,
+                            size_t original, uint32_t seconds,
+                            uint32_t microseconds)
+{
+    put_order32(file + offset, seconds, little);
+    put_order32(file + offset + 4U, microseconds, little);
+    put_order32(file + offset + 8U, (uint32_t)captured, little);
+    put_order32(file + offset + 12U, (uint32_t)original, little);
+    if (captured != 0U) memcpy(file + offset + 16U, frame, captured);
+    return offset + 16U + captured;
+}
+
+static size_t make_ipv4_frame(uint8_t *frame, uint8_t protocol,
+                              const uint8_t *transport, size_t transport_length,
+                              uint8_t options_words, uint16_t fragment_field,
+                              bool valid_checksum)
+{
+    size_t ip_header = 20U + (size_t)options_words * 4U;
+    size_t frame_length = 14U + ip_header + transport_length;
+    uint8_t *ip = frame + 14U;
+    memset(frame, 0, frame_length);
+    frame[0] = 0x10U;
+    frame[6] = 0x20U;
+    put_be16(frame + 12U, UINT16_C(0x0800));
+    ip[0] = (uint8_t)(0x40U | (uint8_t)(ip_header / 4U));
+    put_be16(ip + 2U, (uint16_t)(ip_header + transport_length));
+    put_be16(ip + 4U, 42U);
+    put_be16(ip + 6U, fragment_field);
+    ip[8] = 64U;
+    ip[9] = protocol;
+    ip[12] = 10U;
+    ip[15] = 1U;
+    ip[16] = 10U;
+    ip[19] = 2U;
+    if (options_words != 0U) memset(ip + 20U, 1, (size_t)options_words * 4U);
+    if (transport_length != 0U) memcpy(ip + ip_header, transport, transport_length);
+    if (valid_checksum) {
+        put_be16(ip + 10U, internet_checksum(ip, ip_header));
+    } else {
+        ip[10] = 0U;
+        ip[11] = 0U;
+    }
+    return frame_length;
+}
+
+static size_t make_tcp_segment(uint8_t *tcp, uint8_t flags, size_t payload_length)
+{
+    size_t length = 20U + payload_length;
+    memset(tcp, 0, length);
+    put_be16(tcp, 5000U);
+    put_be16(tcp + 2U, 80U);
+    put_be32(tcp + 4U, 123U);
+    put_be32(tcp + 8U, 456U);
+    tcp[12] = 0x50U;
+    tcp[13] = flags;
+    put_be16(tcp + 14U, 4096U);
+    if (payload_length != 0U) memset(tcp + 20U, 'x', payload_length);
+    return length;
+}
+
+static size_t make_udp_segment(uint8_t *udp, uint16_t udp_length,
+                               uint16_t checksum)
+{
+    memset(udp, 0, udp_length < 8U ? 8U : udp_length);
+    put_be16(udp, 5000U);
+    put_be16(udp + 2U, 6000U);
+    put_be16(udp + 4U, udp_length);
+    put_be16(udp + 6U, checksum);
+    if (udp_length > 8U) memset(udp + 8U, 'u', (size_t)udp_length - 8U);
+    return udp_length;
+}
+
+static void set_transport_checksum(uint8_t *frame, size_t segment_length,
+                                  uint8_t protocol)
+{
+    uint8_t bytes[12U + 128U] = {0};
+    uint8_t *ip = frame + 14U;
+    uint8_t *segment = ip + (size_t)(ip[0] & 0x0fU) * 4U;
+    uint16_t checksum;
+    memcpy(bytes, ip + 12U, 8U);
+    bytes[9] = protocol;
+    put_be16(bytes + 10U, (uint16_t)segment_length);
+    memcpy(bytes + 12U, segment, segment_length);
+    checksum = internet_checksum(bytes, 12U + segment_length);
+    if (checksum == 0U) checksum = UINT16_MAX;
+    put_be16(segment + (protocol == 6U ? 16U : 6U), checksum);
+}
+
+static void make_arp_payload(uint8_t *arp, uint16_t operation)
+{
+    memset(arp, 0, 28U);
+    put_be16(arp, 1U);
+    put_be16(arp + 2U, UINT16_C(0x0800));
+    arp[4] = 6U;
+    arp[5] = 4U;
+    put_be16(arp + 6U, operation);
+    arp[8] = 0xaaU;
+    arp[13] = 0xbbU;
+    arp[14] = 10U;
+    arp[17] = 1U;
+    arp[24] = 10U;
+    arp[27] = 2U;
+}
+
+static char *read_stream(FILE *stream)
+{
+    long length;
+    char *text;
+    (void)fflush(stream);
+    (void)fseek(stream, 0L, SEEK_END);
+    length = ftell(stream);
+    (void)fseek(stream, 0L, SEEK_SET);
+    if (length < 0L) return NULL;
+    text = malloc((size_t)length + 1U);
+    if (text == NULL) return NULL;
+    if (fread(text, 1U, (size_t)length, stream) != (size_t)length) {
+        free(text);
+        return NULL;
+    }
+    text[length] = '\0';
+    return text;
+}
+
+static void test_pcap_reader_orders_and_errors(void)
+{
+    uint8_t file[128] = {0};
+    uint8_t frame[14] = {0};
+    PcapReader reader;
+    PcapRecord record;
+    size_t length;
+    size_t i;
+    for (i = 0U; i < 2U; i++) {
+        bool little = i == 0U;
+        length = make_pcap(file, little);
+        length = append_record(file, length, little, frame, sizeof(frame),
+                               sizeof(frame), 12U, 34U);
+        TEST_ASSERT_TRUE(pcap_reader_init(&reader, file, length));
+        TEST_ASSERT_EQUAL_INT(little ? 1 : 0, reader.little_endian ? 1 : 0);
+        TEST_ASSERT_EQUAL_INT(PCAP_READ_RECORD, pcap_reader_next(&reader, &record));
+        TEST_ASSERT_EQUAL_UINT32(12U, record.seconds);
+        TEST_ASSERT_EQUAL_UINT32(34U, record.microseconds);
+        TEST_ASSERT_EQUAL_UINT32(14U, record.captured_length);
+        TEST_ASSERT_EQUAL_UINT32(14U, record.original_length);
+        TEST_ASSERT_EQUAL_UINT(1U, record.number);
+        TEST_ASSERT_EQUAL_INT(PCAP_READ_END, pcap_reader_next(&reader, &record));
+        TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(NULL, &record));
+        TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, NULL));
+        reader.offset = reader.length + 1U;
+        TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, &record));
+        TEST_ASSERT_EQUAL_INT(PCAP_ERROR_SHORT_RECORD_HEADER, reader.error);
+    }
+
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, 7U));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_SHORT_HEADER, reader.error);
+    TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, &record));
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, NULL, 24U));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_SHORT_HEADER, reader.error);
+    length = make_pcap(file, true);
+    file[0] = 0x0aU; file[1] = 0x0dU; file[2] = 0x0dU; file[3] = 0x0aU;
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_PCAPNG, reader.error);
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, 4U));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_PCAPNG, reader.error);
+    file[1] = 0U;
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_MAGIC, reader.error);
+    file[1] = 0x0dU; file[2] = 0U;
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_MAGIC, reader.error);
+    file[2] = 0x0dU; file[3] = 0U;
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_MAGIC, reader.error);
+    length = make_pcap(file, true); file[0] = 0U;
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_MAGIC, reader.error);
+    length = make_pcap(file, true); put_order16(file + 4U, 3U, true);
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_VERSION, reader.error);
+    length = make_pcap(file, true); put_order32(file + 20U, 101U, true);
+    TEST_ASSERT_FALSE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_LINK_TYPE, reader.error);
+    TEST_ASSERT_FALSE(pcap_reader_init(NULL, file, 24U));
+
+    length = make_pcap(file, true); file[length++] = 1U;
+    TEST_ASSERT_TRUE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, &record));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_SHORT_RECORD_HEADER, reader.error);
+    length = make_pcap(file, true);
+    memset(file + length, 0, 16U); put_order32(file + length + 8U, 4U, true);
+    put_order32(file + length + 12U, 4U, true); length += 16U;
+    TEST_ASSERT_TRUE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, &record));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_SHORT_RECORD_DATA, reader.error);
+    length = make_pcap(file, true);
+    memset(file + length, 0, 16U); put_order32(file + length + 8U, 5U, true);
+    put_order32(file + length + 12U, 4U, true); length += 16U;
+    TEST_ASSERT_TRUE(pcap_reader_init(&reader, file, length));
+    TEST_ASSERT_EQUAL_INT(PCAP_READ_ERROR, pcap_reader_next(&reader, &record));
+    TEST_ASSERT_EQUAL_INT(PCAP_ERROR_CAPTURED_GT_ORIGINAL, reader.error);
+    TEST_ASSERT_EQUAL_STRING("no pcap error", pcap_error_message(PCAP_ERROR_NONE));
+    TEST_ASSERT_EQUAL_STRING("pcap file header is shorter than 24 bytes",
+                             pcap_error_message(PCAP_ERROR_SHORT_HEADER));
+    TEST_ASSERT_EQUAL_STRING("input is pcapng, not pcap",
+                             pcap_error_message(PCAP_ERROR_PCAPNG));
+    TEST_ASSERT_EQUAL_STRING("invalid pcap magic number",
+                             pcap_error_message(PCAP_ERROR_MAGIC));
+    TEST_ASSERT_EQUAL_STRING("unsupported pcap version",
+                             pcap_error_message(PCAP_ERROR_VERSION));
+    TEST_ASSERT_EQUAL_STRING("pcap link type is not Ethernet",
+                             pcap_error_message(PCAP_ERROR_LINK_TYPE));
+    TEST_ASSERT_EQUAL_STRING("record header runs past end of file",
+                             pcap_error_message(PCAP_ERROR_SHORT_RECORD_HEADER));
+    TEST_ASSERT_EQUAL_STRING("record data runs past end of file",
+                             pcap_error_message(PCAP_ERROR_SHORT_RECORD_DATA));
+    TEST_ASSERT_EQUAL_STRING("captured length exceeds original length",
+                             pcap_error_message(PCAP_ERROR_CAPTURED_GT_ORIGINAL));
+    TEST_ASSERT_EQUAL_STRING("unknown pcap error", pcap_error_message((PcapError)99));
+}
+
+static void test_header_parsers_and_formatters(void)
+{
+    uint8_t bytes[128] = {0};
+    EthernetHeader ethernet;
+    ArpHeader arp;
+    IPv4Header ip;
+    TCPHeader tcp;
+    UDPHeader udp;
+    char text[32];
+    TEST_ASSERT_FALSE(parse_ethernet(NULL, 14U, &ethernet));
+    TEST_ASSERT_FALSE(parse_ethernet(bytes, 14U, NULL));
+    TEST_ASSERT_FALSE(parse_ethernet(bytes, 13U, &ethernet));
+    bytes[0] = 1U; bytes[6] = 2U; put_be16(bytes + 12U, UINT16_C(0x0800));
+    TEST_ASSERT_TRUE(parse_ethernet(bytes, 14U, &ethernet));
+    TEST_ASSERT_EQUAL_UINT8(1U, ethernet.destination[0]);
+    TEST_ASSERT_EQUAL_UINT8(2U, ethernet.source[0]);
+    TEST_ASSERT_EQUAL_UINT16(UINT16_C(0x0800), ethernet.type);
+
+    memset(bytes, 0, sizeof(bytes));
+    TEST_ASSERT_FALSE(parse_arp(NULL, 28U, &arp));
+    TEST_ASSERT_FALSE(parse_arp(bytes, 28U, NULL));
+    TEST_ASSERT_FALSE(parse_arp(bytes, 27U, &arp));
+    put_be16(bytes, 2U); TEST_ASSERT_FALSE(parse_arp(bytes, 28U, &arp));
+    put_be16(bytes, 1U); put_be16(bytes + 2U, 0x86ddU);
+    TEST_ASSERT_FALSE(parse_arp(bytes, 28U, &arp));
+    put_be16(bytes + 2U, UINT16_C(0x0800)); bytes[4] = 5U;
+    TEST_ASSERT_FALSE(parse_arp(bytes, 28U, &arp));
+    bytes[4] = 6U; bytes[5] = 16U;
+    TEST_ASSERT_FALSE(parse_arp(bytes, 28U, &arp));
+    bytes[5] = 4U; put_be16(bytes + 6U, 2U);
+    TEST_ASSERT_TRUE(parse_arp(bytes, 28U, &arp));
+    TEST_ASSERT_EQUAL_UINT16(2U, arp.operation);
+
+    memset(bytes, 0, sizeof(bytes));
+    TEST_ASSERT_FALSE(parse_ipv4(NULL, 20U, false, &ip));
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 20U, false, NULL));
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 19U, false, &ip));
+    bytes[0] = 0x65U; TEST_ASSERT_FALSE(parse_ipv4(bytes, 20U, false, &ip));
+    bytes[0] = 0x44U; TEST_ASSERT_FALSE(parse_ipv4(bytes, 20U, false, &ip));
+    bytes[0] = 0x46U; put_be16(bytes + 2U, 24U);
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 23U, false, &ip));
+    put_be16(bytes + 2U, 23U);
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 24U, false, &ip));
+    put_be16(bytes + 2U, 20U);
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 24U, false, &ip));
+    put_be16(bytes + 2U, 60U);
+    TEST_ASSERT_FALSE(parse_ipv4(bytes, 24U, false, &ip));
+    TEST_ASSERT_TRUE(parse_ipv4(bytes, 24U, true, &ip));
+    TEST_ASSERT_EQUAL_UINT8(24U, ip.header_length);
+
+    memset(bytes, 0, sizeof(bytes));
+    TEST_ASSERT_FALSE(parse_tcp(NULL, 20U, 20U, &tcp));
+    TEST_ASSERT_FALSE(parse_tcp(bytes, 20U, 20U, NULL));
+    TEST_ASSERT_FALSE(parse_tcp(bytes, 19U, 20U, &tcp));
+    bytes[12] = 0x40U; TEST_ASSERT_FALSE(parse_tcp(bytes, 20U, 20U, &tcp));
+    bytes[12] = 0x60U; TEST_ASSERT_FALSE(parse_tcp(bytes, 20U, 24U, &tcp));
+    TEST_ASSERT_FALSE(parse_tcp(bytes, 24U, 20U, &tcp));
+    bytes[12] = 0x50U; bytes[13] = 0x12U; put_be16(bytes, 1U);
+    TEST_ASSERT_TRUE(parse_tcp(bytes, 20U, 20U, &tcp));
+    TEST_ASSERT_EQUAL_UINT16(1U, tcp.source_port);
+    TEST_ASSERT_EQUAL_UINT8(0x12U, tcp.flags);
+
+    memset(bytes, 0, sizeof(bytes));
+    TEST_ASSERT_FALSE(parse_udp(NULL, 8U, 8U, &udp));
+    TEST_ASSERT_FALSE(parse_udp(bytes, 8U, 8U, NULL));
+    TEST_ASSERT_FALSE(parse_udp(bytes, 7U, 8U, &udp));
+    put_be16(bytes + 4U, 7U); TEST_ASSERT_FALSE(parse_udp(bytes, 8U, 8U, &udp));
+    put_be16(bytes + 4U, 9U); TEST_ASSERT_FALSE(parse_udp(bytes, 8U, 8U, &udp));
+    put_be16(bytes + 4U, 8U); TEST_ASSERT_TRUE(parse_udp(bytes, 8U, 8U, &udp));
+    TEST_ASSERT_EQUAL_UINT16(8U, udp.length);
+
+    TEST_ASSERT_EQUAL_UINT16(0U, internet_checksum(NULL, 3U));
+    bytes[0] = 0x12U; bytes[1] = 0x34U; bytes[2] = 0x56U;
+    TEST_ASSERT_EQUAL_UINT16(0x97cbU, internet_checksum(bytes, 3U));
+    memset(bytes, 0xff, sizeof(bytes));
+    TEST_ASSERT_EQUAL_UINT16(0U, internet_checksum(bytes, sizeof(bytes)));
+    TEST_ASSERT_EQUAL_UINT16(0xffffU, internet_checksum(bytes, 0U));
+    TEST_ASSERT_EQUAL_UINT16(0U, internet_checksum(NULL, 0U));
+
+    format_mac(NULL, text); TEST_ASSERT_EQUAL_STRING("", text);
+    format_mac((const uint8_t[6]){0}, NULL);
+    format_mac((const uint8_t[6]){0, 1, 10, 11, 254, 255}, text);
+    TEST_ASSERT_EQUAL_STRING("00:01:0a:0b:fe:ff", text);
+    format_ipv4(NULL, text); TEST_ASSERT_EQUAL_STRING("", text);
+    format_ipv4((const uint8_t[4]){0}, NULL);
+    format_ipv4((const uint8_t[4]){192, 168, 1, 2}, text);
+    TEST_ASSERT_EQUAL_STRING("192.168.1.2", text);
+    format_tcp_flags(0U, text); TEST_ASSERT_EQUAL_STRING("", text);
+    format_tcp_flags(0U, NULL);
+    format_tcp_flags(0xffU, text); TEST_ASSERT_EQUAL_STRING("FSRPUEW.", text);
+    format_tcp_flags(0xdfU, text); TEST_ASSERT_EQUAL_STRING("FSRPEW.", text);
+}
+
+static void test_flow_table(void)
+{
+    uint8_t a[4] = {10U, 0U, 0U, 1U};
+    uint8_t b[4] = {10U, 0U, 0U, 2U};
+    FlowTable table = {0};
+    FILE *output = tmpfile();
+    char *text;
+    TEST_ASSERT_FALSE(flow_table_add(NULL, FLOW_TCP, a, 1U, b, 2U, 10U));
+    TEST_ASSERT_FALSE(flow_table_add(&table, FLOW_TCP, NULL, 1U, b, 2U, 10U));
+    TEST_ASSERT_FALSE(flow_table_add(&table, FLOW_TCP, a, 1U, NULL, 2U, 10U));
+    TEST_ASSERT_FALSE(flow_table_add(&table, (FlowProtocol)7, a, 1U, b, 2U, 10U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_TCP, a, 5000U, b, 80U, 54U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_TCP, a, 5000U, b, 80U, 55U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_TCP, b, 80U, a, 5000U, 60U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_UDP, a, 5000U, b, 6000U, 47U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_UDP, a, 5001U, b, 6000U, 48U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_TCP, a, 5000U,
+                                    (const uint8_t[4]){10U, 0U, 0U, 3U}, 80U, 49U));
+    TEST_ASSERT_TRUE(flow_table_add(&table, FLOW_TCP, a, 5000U, b, 81U, 50U));
+    TEST_ASSERT_EQUAL_UINT(5U, table.count);
+    TEST_ASSERT_EQUAL_UINT64(3U, table.items[0].packets);
+    TEST_ASSERT_EQUAL_UINT64(169U, table.items[0].bytes);
+    flow_table_print(NULL, output);
+    flow_table_print(&table, NULL);
+    flow_table_print(&table, output);
+    text = read_stream(output);
+    TEST_ASSERT_NOT_NULL(text);
+    TEST_ASSERT_NOT_NULL(strstr(text, "TCP 10.0.0.1:5000 <> 10.0.0.2:80 packets=3 bytes=169"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "UDP 10.0.0.1:5000 <> 10.0.0.2:6000 packets=1 bytes=47"));
+    free(text);
+    (void)fclose(output);
+    flow_table_free(&table);
+    TEST_ASSERT_EQUAL_UINT(0U, table.count);
+    flow_table_free(NULL);
+}
+
+static void test_report_capture_and_failures(void)
+{
+    uint8_t file[TEST_CAPACITY] = {0};
+    uint8_t frame[256] = {0};
+    uint8_t segment[128] = {0};
+    uint8_t short_frame[8] = {0};
+    size_t length = make_pcap(file, true);
+    size_t frame_length;
+    FILE *output = tmpfile();
+    FILE *errors = tmpfile();
+    char *text;
+    char *error_text;
+
+    length = append_record(file, length, true, short_frame, sizeof(short_frame),
+                           sizeof(short_frame), 100U, 200U);
+    memset(frame, 0, 14U); put_be16(frame + 12U, 0x1234U);
+    length = append_record(file, length, true, frame, 14U, 14U, 100U, 1200U);
+    memset(frame, 0, 14U); put_be16(frame + 12U, UINT16_C(0x0806));
+    length = append_record(file, length, true, frame, 14U, 14U, 100U, 2200U);
+    memset(frame, 0, 42U); put_be16(frame + 12U, UINT16_C(0x0806));
+    make_arp_payload(frame + 14U, 1U);
+    length = append_record(file, length, true, frame, 42U, 60U, 100U, 3200U);
+    make_arp_payload(frame + 14U, 2U);
+    length = append_record(file, length, true, frame, 42U, 42U, 100U, 4200U);
+    make_arp_payload(frame + 14U, 3U);
+    length = append_record(file, length, true, frame, 42U, 42U, 100U, 5200U);
+
+    frame_length = make_ipv4_frame(frame, 47U, NULL, 0U, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 6200U);
+    frame_length = make_ipv4_frame(frame, 17U, NULL, 0U, 0U, 0U, false);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 7200U);
+    frame_length = make_ipv4_frame(frame, 17U, NULL, 0U, 0U, 0x2000U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 8200U);
+    frame_length = make_tcp_segment(segment, 0x12U, 2U);
+    frame_length = make_ipv4_frame(frame, 6U, segment, frame_length, 1U, 0U, true);
+    set_transport_checksum(frame, 22U, 6U);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 9200U);
+    frame_length = make_tcp_segment(segment, 0x02U, 0U);
+    frame_length = make_ipv4_frame(frame, 6U, segment, frame_length, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 10200U);
+    frame_length = make_udp_segment(segment, 10U, 0U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, frame_length, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 11200U);
+
+    /* Bad version verifies the frame-level malformed IPv4 report path. */
+    frame_length = make_ipv4_frame(frame, 17U, NULL, 0U, 0U, 0U, true);
+    frame[14] = 0x65U;
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 12200U);
+    /* A short TCP segment and short UDP segment each fail their own parser. */
+    memset(segment, 0, sizeof(segment));
+    frame_length = make_ipv4_frame(frame, 6U, segment, 10U, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 13200U);
+    frame_length = make_udp_segment(segment, 7U, 1U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, 7U, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 14200U);
+    /* Captured TCP header fits, but snaplen removed payload bytes for checksum. */
+    frame_length = make_tcp_segment(segment, 0x10U, 10U);
+    frame_length = make_ipv4_frame(frame, 6U, segment, frame_length, 0U, 0U, true);
+    length = append_record(file, length, true, frame, 54U, frame_length, 100U, 15200U);
+    /* A nonzero UDP checksum is partial when snaplen omits the rest of the datagram. */
+    frame_length = make_udp_segment(segment, 20U, 1U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, frame_length, 0U, 0U, true);
+    length = append_record(file, length, true, frame, 46U, frame_length, 100U, 16200U);
+    /* Extra captured bytes after the IP total length are Ethernet padding. */
+    frame_length = make_udp_segment(segment, 8U, 0U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, frame_length, 0U, 0U, true);
+    memset(frame + frame_length, 0, 18U);
+    length = append_record(file, length, true, frame, 60U, 60U, 100U, 17200U);
+    /* Odd-length UDP checksum data exercises one's-complement odd-byte handling. */
+    frame_length = make_udp_segment(segment, 9U, 1U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, frame_length, 0U, 0U, true);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 18200U);
+    frame_length = make_udp_segment(segment, 9U, 0U);
+    frame_length = make_ipv4_frame(frame, 17U, segment, frame_length, 0U, 0U, true);
+    set_transport_checksum(frame, 9U, 17U);
+    length = append_record(file, length, true, frame, frame_length, frame_length,
+                           100U, 19200U);
+    length = append_record(file, length, true, NULL, 0U, 0U, 100U, 20200U);
+
+    TEST_ASSERT_TRUE(report_capture(file, length, false, output, errors));
+    text = read_stream(output);
+    error_text = read_stream(errors);
+    TEST_ASSERT_NOT_NULL(text);
+    TEST_ASSERT_NOT_NULL(error_text);
+    TEST_ASSERT_EQUAL_STRING("", error_text);
+    TEST_ASSERT_NOT_NULL(strstr(text, "1 0.000000 malformed Ethernet"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "2 0.001000 Ethernet type=0x1234"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "3 0.002000 malformed ARP"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "ARP request who-has 10.0.0.2 tell 10.0.0.1"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "ARP reply 10.0.0.1 is-at aa:00:00:00:00:bb"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "ARP op=3"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "proto=17 bad-header-cksum"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "proto=17 fragment"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "proto=47\n"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "TCP 10.0.0.1:5000 > 10.0.0.2:80 [S.]"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "len=0 cksum=bad"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "[S.] seq=123 ack=456 win=4096 len=2 cksum=ok"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "13 0.012000 malformed IPv4"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "14 0.013000 malformed TCP"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "15 0.014000 malformed UDP"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "16 0.015000 TCP 10.0.0.1:5000"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "cksum=partial"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "17 0.016000 UDP 10.0.0.1:5000"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "UDP 10.0.0.1:5000 > 10.0.0.2:6000 len=2 cksum=none"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "TCP 10.0.0.1:5000 <> 10.0.0.2:80 packets=3 bytes="));
+    TEST_ASSERT_NOT_NULL(strstr(text, "UDP 10.0.0.1:5000 > 10.0.0.2:6000 len=1 cksum=ok"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "UDP 10.0.0.1:5000 <> 10.0.0.2:6000 packets=5 bytes="));
+    free(text); free(error_text); (void)fclose(output); (void)fclose(errors);
+
+    output = tmpfile(); errors = tmpfile();
+    TEST_ASSERT_TRUE(report_capture(file, length, true, output, errors));
+    text = read_stream(output);
+    TEST_ASSERT_NOT_NULL(text);
+    TEST_ASSERT_NULL(strstr(text, "malformed"));
+    TEST_ASSERT_NULL(strstr(text, "\n\n"));
+    free(text); (void)fclose(output); (void)fclose(errors);
+
+    output = tmpfile(); errors = tmpfile();
+    TEST_ASSERT_FALSE(report_capture(file, 10U, false, output, errors));
+    error_text = read_stream(errors);
+    TEST_ASSERT_NOT_NULL(strstr(error_text, "shorter than 24 bytes"));
+    free(error_text); (void)fclose(output); (void)fclose(errors);
+    TEST_ASSERT_FALSE(report_capture(file, length, false, NULL, stderr));
+    TEST_ASSERT_FALSE(report_capture(file, length, false, stdout, NULL));
+
+    /* A structurally truncated record follows already reported frames. */
+    file[length++] = 1U;
+    output = tmpfile(); errors = tmpfile();
+    TEST_ASSERT_FALSE(report_capture(file, length, false, output, errors));
+    text = read_stream(output); error_text = read_stream(errors);
+    TEST_ASSERT_NOT_NULL(strstr(text, "19 0.018000 UDP"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "21 0.020000 malformed Ethernet"));
+    TEST_ASSERT_NOT_NULL(strstr(error_text, "at frame 22"));
+    free(text); free(error_text); (void)fclose(output); (void)fclose(errors);
+}
+
+static void test_cli_worker(void)
+{
+    char *no_args[] = {(char *)"myapp", NULL};
+    char *bad_option[] = {(char *)"myapp", (char *)"-z", NULL};
+    char *missing_path[] = {(char *)"myapp", (char *)"-s", NULL};
+    char *extra_paths[] = {(char *)"myapp", (char *)"a", (char *)"b", NULL};
+    char *missing_file[] = {(char *)"myapp", (char *)"./build/tests/no-such-capture", NULL};
+    char *empty_file[] = {(char *)"myapp", (char *)"./build/tests/empty-capture.pcap", NULL};
+    char *valid_file[] = {(char *)"myapp", (char *)"-s", (char *)"./build/tests/cli-input.pcap", NULL};
+    uint8_t pcap[128] = {0};
+    uint8_t frame[14] = {0};
+    size_t length = make_pcap(pcap, true);
+    FILE *file;
+    length = append_record(pcap, length, true, frame, 14U, 14U, 1U, 0U);
+    TEST_ASSERT_EQUAL_INT(0, run_program(1, no_args));
+    TEST_ASSERT_EQUAL_INT(0, main_exclude(1, no_args));
+    TEST_ASSERT_EQUAL_INT(1, run_program(2, bad_option));
+    TEST_ASSERT_EQUAL_INT(1, run_program(2, missing_path));
+    TEST_ASSERT_EQUAL_INT(1, run_program(3, extra_paths));
+    TEST_ASSERT_EQUAL_INT(2, run_program(2, missing_file));
+    file = fopen(empty_file[1], "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    TEST_ASSERT_EQUAL_INT(2, run_program(2, empty_file));
+    TEST_ASSERT_EQUAL_INT(0, remove(empty_file[1]));
+    file = fopen(valid_file[2], "wb");
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_EQUAL_UINT(length, fwrite(pcap, 1U, length, file));
+    TEST_ASSERT_EQUAL_INT(0, fclose(file));
+    TEST_ASSERT_EQUAL_INT(0, run_program(3, valid_file));
+    TEST_ASSERT_EQUAL_INT(0, remove(valid_file[2]));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_pcap_reader_orders_and_errors);
+    RUN_TEST(test_header_parsers_and_formatters);
+    RUN_TEST(test_flow_table);
+    RUN_TEST(test_report_capture_and_failures);
+    RUN_TEST(test_cli_worker);
+    return UNITY_END();
 }
 
 ```
 
 ## Scripts Files
-Report generated on 08/27/2026 at 01:52:05
+Report generated on 12/01/2026 at 21:50:16
 
 
 ---
 
 ## End of Report
 
-SHA-256 Hash of the report: 17f895a2e90154df5bbec93a8c2971029962e980cdb26a2f782e72e29687525c
+SHA-256 Hash of the report: c5904d2f542fb3a191356cef885b1b7cf9f7e93639be67f6c082038162a53a09
 
 Do not edit the generated report. Any changes will be reported as academic dishonesty
 
 ---
 ## GitHub Info
-- GitHub repo name: shanep/makefile-project-starter
+- GitHub repo name: HenrikAckler/cs425-p4
 - The repository visibility is public.
-- The workflow was triggered by shanep
+- The workflow was triggered by HenrikAckler
