@@ -14,9 +14,11 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.13.16'
-    - name: Install gcovr from pip
-      run: pip install gcovr
     - uses: actions/checkout@v4
+    - name: Install gcovr
+      run: |
+        python -m venv .venv
+        .venv/bin/python -m pip install gcovr
     - name: Build Project
       run: make all
     - name: Create Submission Report
