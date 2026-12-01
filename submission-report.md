@@ -1,6 +1,6 @@
 # Submission Report
 
-- Submission generated at 12/01/2026 at 21:50:14
+- Submission generated at 12/01/2026 at 21:59:05
 
 - Machine info: Linux runnervm3lb7s 7.0.0-1020-azure #21-Ubuntu SMP PREEMPT Tue Oct 27 22:34:38 UTC 2026 x86_64 GNU/Linux
 
@@ -201,8 +201,34 @@ OK
 mkdir -p ./build/report/html
 mkdir -p ./build/report/txt
 ./.venv/bin/gcovr -r . --html --html-details --exclude 'tests/.*' -o ./build/report/html/coverage_report.html
-/bin/bash: line 1: ./.venv/bin/gcovr: No such file or directory
-make: *** [Makefile:138: report] Error 127
+./.venv/bin/gcovr -r . --txt --exclude 'tests/.*' --fail-under-line 100
+------------------------------------------------------------------------------
+                           GCC Code Coverage Report
+Directory: .
+------------------------------------------------------------------------------
+File                                         Lines     Exec  Cover   Missing
+------------------------------------------------------------------------------
+src/main.c                                      43       43   100%
+src/parsers.c                                  119      119   100%
+src/pcap.c                                      87       87   100%
+src/report.c                                   204      204   100%
+------------------------------------------------------------------------------
+TOTAL                                          453      453   100%
+------------------------------------------------------------------------------
+./.venv/bin/gcovr -r . --txt --txt-metric branch --exclude 'tests/.*' --fail-under-branch 100
+------------------------------------------------------------------------------
+                           GCC Code Coverage Report
+Directory: .
+------------------------------------------------------------------------------
+File                                      Branches    Taken  Cover   Missing
+------------------------------------------------------------------------------
+src/main.c                                      16       16   100%
+src/parsers.c                                   86       86   100%
+src/pcap.c                                      54       54   100%
+src/report.c                                   126      126   100%
+------------------------------------------------------------------------------
+TOTAL                                          282      282   100%
+------------------------------------------------------------------------------
 ```
 
 ---
@@ -1800,14 +1826,14 @@ int main(void)
 ```
 
 ## Scripts Files
-Report generated on 12/01/2026 at 21:50:16
+Report generated on 12/01/2026 at 21:59:08
 
 
 ---
 
 ## End of Report
 
-SHA-256 Hash of the report: c5904d2f542fb3a191356cef885b1b7cf9f7e93639be67f6c082038162a53a09
+SHA-256 Hash of the report: 05d78e7fa7387064862f63c0db48e6afafd8a5e4771b22b191ddc94711fda6d4
 
 Do not edit the generated report. Any changes will be reported as academic dishonesty
 
